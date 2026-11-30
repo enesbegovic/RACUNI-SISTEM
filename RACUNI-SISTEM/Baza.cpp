@@ -59,7 +59,8 @@ void Baza::KreirajTabele() {
 		"ID INTEGER PRIMARY KEY AUTOINCREMENT,"
 		"UserName TEXT NOT NULL UNIQUE,"
 		"PassWordHash TEXT NOT NULL,"
-		"Uloga TEXT NOT NULL DEFAULT 'korisnik');";
+		"Uloga TEXT NOT NULL DEFAULT 'korisnik',"
+		"KupacID INTEGER UNIQUE REFERENCES Kupci(ID));";
 	IzvrsiUpit(sqlKorisnici, "GRESKA PRI KREIRANJU TABELE KORISNICI");
 }
 void Baza::KreirajIndex() {
@@ -494,6 +495,37 @@ vector<StavkaRacuna>Baza::UzmiSveStavke() {
 	}
 	return rezultat;
 }
+vector<StavkaRacuna>Baza::UzmiMojRacun(int KupacID) {
+	vector<StavkaRacuna>rezultat;
+	sqlite3_stmt* rawStmt;
+	string sql =
+		"SELECT Kupci.ImePrezime, Racuni.BrojRacuna, Racuni.DatumKupovine, Artikli.Naziv, Artikli.SerijskiBroj, Artikli.Cijena, Stavke.Kolicina "
+		"FROM Racuni "
+		"JOIN Kupci ON Racuni.KupacID=Kupci.ID "
+		"JOIN Stavke ON Racuni.ID=Stavke.RacunID "
+		"JOIN Artikli ON Stavke.ArtikalID=Artikli.ID "
+		"WHERE Racuni.KupacID=? "
+		"ORDER BY Racuni.ID;";
+	int rc = sqlite3_prepare_v2(db, sql.c_str(), -1, &rawStmt, nullptr);
+	if (rc != SQLITE_OK) {
+		cout << "GRESKA PRI PRIPREMI UZIMANJA STAVKI:" << sqlite3_errmsg(db) << endl;
+		return rezultat;
+	}
+	StmtPtr stmt(rawStmt);
+	sqlite3_bind_int(stmt.get(), 1, KupacID);
+	while (sqlite3_step(stmt.get()) == SQLITE_ROW) {
+		StavkaRacuna s;
+		s.ImePrezime = (const char*)sqlite3_column_text(stmt.get(), 0);
+		s.BrojRacuna = (const char*)sqlite3_column_text(stmt.get(), 1);
+		s.DatumKupovine = (const char*)sqlite3_column_text(stmt.get(), 2);
+		s.NazivArtikla = (const char*)sqlite3_column_text(stmt.get(), 3);
+		s.SerijskiBroj = (const char*)sqlite3_column_text(stmt.get(), 4);
+		s.Cijena = sqlite3_column_double(stmt.get(), 5);
+		s.Kolicina = sqlite3_column_double(stmt.get(), 6);
+		rezultat.push_back(s);
+	}
+	return rezultat;
+}
 NajveciRacun Baza::UzmiNajveciRacun() {
 	NajveciRacun rezultat;
 	rezultat.UkupanIznosRacuna = 0;
@@ -602,4 +634,93 @@ int Baza::BrojAdmina(string admin) {
 		Broj = sqlite3_column_int(stmt.get(), 0);
 	}
 	return Broj;
+}
+int Baza::KupacPostoji(string JMBG) {
+	sqlite3_stmt* rawStmt;
+	int KupacID = -1;
+	string sql =
+		"SELECT ID FROM Kupci WHERE JMBG=?;";
+	if (sqlite3_prepare_v2(db, sql.c_str(), -1, &rawStmt, nullptr) != SQLITE_OK) {
+		cout << "GRESKA PRI PRIPREMI PROVJERE POSTOJANJA KUPCA:" << sqlite3_errmsg(db) << endl;
+		return -1;
+	}
+	StmtPtr stmt(rawStmt);
+	sqlite3_bind_text(stmt.get(), 1, JMBG.c_str(), -1, SQLITE_TRANSIENT);
+	if (sqlite3_step(stmt.get()) == SQLITE_ROW) {
+		KupacID = sqlite3_column_int(stmt.get(), 0);
+	}
+	return KupacID;
+}
+bool Baza::KupacImaRacun(int KupacID) {
+	sqlite3_stmt* rawStmt;
+	int count = 0;
+	string sql =
+		"SELECT COUNT (*) FROM Korisnici WHERE KupacID=?;";
+	if (sqlite3_prepare_v2(db, sql.c_str(), -1, &rawStmt, nullptr) != SQLITE_OK) {
+		cout << "GRESKA PRI PRIPREMI PROVJERE DA LI KUPAC VEC IMA RACUN:" << sqlite3_errmsg(db) << endl;
+		return false;
+	}
+	StmtPtr stmt(rawStmt);
+	sqlite3_bind_int(stmt.get(), 1, KupacID);
+	if (sqlite3_step(stmt.get()) == SQLITE_ROW) {
+		count = sqlite3_column_int(stmt.get(), 0);
+	}
+	if (count > 0) {
+		return true;
+	}
+	return false;
+}
+bool Baza::PoveziRacunSaKupcem(string jmbg, string username) {
+	sqlite3_stmt* rawStmt;
+	int KupacID = -1;
+	string sql =
+		"SELECT ID FROM Kupci WHERE JMBG=?;";
+	if (sqlite3_prepare_v2(db, sql.c_str(), -1, &rawStmt, nullptr) != SQLITE_OK) {
+		cout << "GRESKA PRI PRIPREMI UZIMANJA ID-a KUPCA:" << sqlite3_errmsg(db) << endl;
+		return false;
+	}
+	StmtPtr stmt(rawStmt);
+	sqlite3_bind_text(stmt.get(), 1, jmbg.c_str(), -1, SQLITE_TRANSIENT);
+	if (sqlite3_step(stmt.get()) == SQLITE_ROW) {
+		KupacID = sqlite3_column_int(stmt.get(), 0);
+	}
+	if (KupacID == -1) {
+		return false;
+	}
+    sqlite3_stmt* rawStmt1=nullptr;
+	string sql1 =
+		"UPDATE Korisnici SET KupacID=? WHERE UserName=?;";
+	if (sqlite3_prepare_v2(db, sql1.c_str(), -1, &rawStmt1, nullptr) != SQLITE_OK) {
+		cout << "GRESKA PRI PRIPREMI POVEZIVANJA RACUNA I KUPCA:" << sqlite3_errmsg(db) << endl;
+		return false;
+	}
+	StmtPtr stmt1(rawStmt1);
+	sqlite3_bind_int(stmt1.get(), 1, KupacID);
+	sqlite3_bind_text(stmt1.get(), 2, username.c_str(), -1, SQLITE_TRANSIENT);
+	if (sqlite3_step(stmt1.get()) != SQLITE_DONE) {
+		cout << "GRESKA PRI POVEZIVANJU RACUNA I KUPCA:" << sqlite3_errmsg(db) << endl;
+		return false;
+	}
+	if (sqlite3_changes(db) == 0) {
+		return false;
+	}
+	return true;
+}
+int Baza::UzmiKupacID(string username) {
+	sqlite3_stmt* rawStmt;
+	int KupacID = -1;
+	string sql =
+		"SELECT KupacID FROM Korisnici WHERE UserName=?;";
+	if (sqlite3_prepare_v2(db, sql.c_str(), -1, &rawStmt, nullptr) != SQLITE_OK) {
+		cout << "GRESKA PRI PRIPREMI UZIMANJA KupacID-a:" << sqlite3_errmsg(db) << endl;
+		return -1;
+	}
+	StmtPtr stmt(rawStmt);
+	sqlite3_bind_text(stmt.get(), 1, username.c_str(), -1, SQLITE_TRANSIENT);
+	if (sqlite3_step(stmt.get()) == SQLITE_ROW) {
+		if (sqlite3_column_type(stmt.get(), 0) != SQLITE_NULL) {
+			KupacID = sqlite3_column_int(stmt.get(), 0);
+		}
+	}
+	return KupacID;
 }

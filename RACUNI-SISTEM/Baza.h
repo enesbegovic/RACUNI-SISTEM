@@ -42,6 +42,7 @@ public:
 	vector<Artikal>UzmiSveArtikle();
 	vector<Kupac>UzmiSveKupce();
 	vector<StavkaRacuna>UzmiSveStavke();
+	vector<StavkaRacuna>UzmiMojRacun(int KupacID);
 	NajveciRacun UzmiNajveciRacun();
 	void DodajArtikal(string Naziv, string SerijskiBroj, double Cijena);
 	void PrikaziSveArtikle();
@@ -59,4 +60,8 @@ public:
 	bool DodijeliUlogu(string UserName, string Uloga);
 	string UzmiUlogu(string UserName);
 	int BrojAdmina(string admin);
+	int KupacPostoji(string JMBG);
+	bool KupacImaRacun(int KupacID);
+	bool PoveziRacunSaKupcem(string jmbg, string username);
+	int UzmiKupacID(string username);
 };

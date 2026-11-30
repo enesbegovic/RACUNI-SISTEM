@@ -16,6 +16,20 @@ struct Pokusaji {
 	int brojPokusaja = 0;
 	std::chrono::steady_clock::time_point Blodakado{};
 };
+string PozivalacIzTokena(const httplib::Request& req, map<string, Sesija>& sesije, mutex& sesijeMutex) {
+	string auth = req.get_header_value("Authorization");
+	string Prefiks = "Bearer ";
+	if (auth.rfind(Prefiks, 0) != 0) {
+		return "";
+	}
+	string token = auth.substr(Prefiks.size());
+	auto it = sesije.find(token);
+	if (it == sesije.end()) {
+		return "";
+	}
+	return it->second.UserName;
+
+}
 int main() {
 	if (sodium_init() < 0) {
 		std::cout << "Libsodium nije inicijalizovan" << std::endl;
@@ -130,6 +144,40 @@ int main() {
 		}
 		res.status = 200;
 		res.set_content("{\"Poruka\":\"Uloga uspijesno azurirana\"}", "application/json");
+		});
+	server.Put("/korisnici/:username/kupac", [&baza, &ulogeMutex](const httplib::Request& req, httplib::Response& res) {
+		json tijelo = json::parse(req.body, nullptr, false);
+		if (tijelo.is_discarded() || !tijelo.is_object() || !tijelo.contains("kupac") || !tijelo["kupac"].is_string()) {
+			res.status = 400;
+			res.set_content("{\"Greska\":\"Nevalidno tijelo\"}", "application/json");
+			return;
+		}
+		std::lock_guard<mutex>lock(ulogeMutex);
+		string JMBG = tijelo["kupac"];
+		string Meta = req.path_params.at("username");
+		if (baza.UzmiUlogu(Meta).empty()) {
+			res.status = 404;
+			res.set_content("{\"Greska\":\"Korisnik ne postoji\"}", "application/json");
+			return;
+		}
+		int KupacID = baza.KupacPostoji(JMBG);
+		if (KupacID == -1) {
+			res.status = 404;
+			res.set_content("{\"Greska\":\"Kupac ne postoji\"}", "application/json");
+			return;
+		}
+		if (baza.KupacImaRacun(KupacID)) {
+			res.status = 409;
+			res.set_content("{\"Greska\":\"Kupac vec ima racun\"}", "application/json");
+			return;
+		}
+		if (!baza.PoveziRacunSaKupcem(JMBG, Meta)) {
+			res.status = 500;
+			res.set_content("{\"Greska\":\"Povezivanje racuna i kupca nije uspijelo\"}", "application/json");
+			return;
+		}
+		res.status = 200;
+		res.set_content("{\"Poruka\":\"Uspijesno povezani racun i kupac\"}", "application/json");
 		});
 	server.Get("/", [](const httplib::Request& req, httplib::Response& res) {
 		res.set_content("Server radi!", "text/plain");
@@ -296,6 +344,44 @@ int main() {
 		});
 	server.Get("/racuni", [&baza](const httplib::Request& req, httplib::Response& res) {
 		std::vector<StavkaRacuna>stavke = baza.UzmiSveStavke();
+		json rezultat = json::array();
+		string trenutniRacun = "";
+		json trenutniObjekat;
+		for (const auto& s : stavke) {
+			if (s.BrojRacuna != trenutniRacun) {
+				if (!trenutniRacun.empty()) {
+					rezultat.push_back(trenutniObjekat);
+				}
+				trenutniObjekat = json();
+				trenutniObjekat["Ime i Prezime Kupca"] = s.ImePrezime;
+				trenutniObjekat["Broj Racuna"] = s.BrojRacuna;
+				trenutniObjekat["Datum Kupovine"] = s.DatumKupovine;
+				trenutniObjekat["Stavke"] = json::array();
+				trenutniObjekat["Ukupno"] = 0.0;
+				trenutniRacun = s.BrojRacuna;
+			}
+			json stavka;
+			stavka["Naziv Artikla"] = s.NazivArtikla;
+			stavka["Serijski Broj Artikla"] = s.SerijskiBroj;
+			stavka["Cijena"] = s.Cijena;
+			stavka["Kolicina"] = s.Kolicina;
+			trenutniObjekat["Stavke"].push_back(stavka);
+			trenutniObjekat["Ukupno"] = trenutniObjekat["Ukupno"].get<double>() + s.Cijena * s.Kolicina;
+		}
+		if (!trenutniRacun.empty()) {
+			rezultat.push_back(trenutniObjekat);
+		}
+		res.set_content(rezultat.dump(4), "application/json");
+		});
+	server.Get("/moji-racuni", [&baza, &sesije, &sesijeMutex](const httplib::Request& req, httplib::Response& res) {
+		auto username = PozivalacIzTokena(req, sesije, sesijeMutex);
+		int KupacID = baza.UzmiKupacID(username);
+		if (KupacID == -1) {
+			res.status = 403;
+			res.set_content("{\"Greska\":\"Racun nije povezan sa clanom\"}", "application/json");
+			return;
+		}
+		std::vector<StavkaRacuna>stavke = baza.UzmiMojRacun(KupacID);
 		json rezultat = json::array();
 		string trenutniRacun = "";
 		json trenutniObjekat;
