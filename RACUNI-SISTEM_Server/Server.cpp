@@ -58,15 +58,17 @@ int main() {
 			std::lock_guard<mutex>lock(sesijeMutex);
 			auto it = sesije.find(token);
 			if (it !=sesije.end() && it->second.vrijeme > std::chrono::steady_clock::now()) {
-				bool Mijenja = (req.method == "POST" || req.method == "PUT" || req.method == "DELETE")
-					&& req.path != "/logout";
-				bool Osjetljivo = (req.path.rfind("/kupci", 0) == 0 || req.path.rfind("/racuni", 0) == 0);
-				if ((Mijenja||Osjetljivo) && it->second.Uloga != "admin") {
-					res.status = 403;
-					res.set_content("{\"Greska\":\"Nemate dozvolu za ovu akciju\"}", "application/json");
-					return httplib::Server::HandlerResponse::Handled;
+				bool DozvoljenoZaCitanje = (req.method == "GET" && (req.path.rfind("/artikli", 0) == 0 || req.path == "/moji-racuni"))
+					|| req.path == "/logout";
+				if (DozvoljenoZaCitanje) {
+					return httplib::Server::HandlerResponse::Unhandled;
 				}
-				return httplib::Server::HandlerResponse::Unhandled;
+				if (it->second.Uloga == "admin") {
+					return httplib::Server::HandlerResponse::Unhandled;
+				}
+				res.status = 403;
+				res.set_content("{\"Greska\":\"Nemate dozvolu za ovu akciju\"}", "application/json");
+				return httplib::Server::HandlerResponse::Handled;
 			}
 		}
 		res.status = 401;
